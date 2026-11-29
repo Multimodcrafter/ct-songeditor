@@ -8,6 +8,7 @@ export type SongCategory = {
 };
 
 export type Arrangement = {
+  files?: ChurchToolsFile[];
   id: number;
   name: string;
   isDefault: boolean;

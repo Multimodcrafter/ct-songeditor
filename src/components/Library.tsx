@@ -28,6 +28,7 @@ export default function Library({ api, songs, song, query, filter, select, refre
     api,
     songs,
     cache,
+    song,
   );
   const [busy, wait] = useState(false);
   const [error, report] = useState('');

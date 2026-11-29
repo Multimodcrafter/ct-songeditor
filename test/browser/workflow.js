@@ -42,6 +42,7 @@ test('create, recover lyrics, edit, copy, assign and download a schedule', async
     const req = r.request(),
       url = new URL(req.url()),
       path = url.pathname.replace('/ct-proxy', '');
+    if (path === '/api/files/song_arrangement/999') errors.push('Unselected arrangement was fetched');
     const reply = (data) => r.fulfill({ json: { data } });
     const id = Number(path.split('/').at(-1));
     if (path.startsWith('/files/')) return r.fulfill({ body: contents.get(id) });
@@ -52,7 +53,7 @@ test('create, recover lyrics, edit, copy, assign and download a schedule', async
           ? [{ title: 'Licht', authors: ['Autor'], copyrights: [], songNumber: '123' }]
           : [],
       );
-    if (path === '/api/songs' && req.method() === 'GET') return reply(songs);
+    if (path === '/api/songs' && req.method() === 'GET') return reply([...songs, {id:999,name:'Ungeöffnet', arrangements:[{id:999,name:'Band'}]}]);
     if (path === '/api/songs') {
       const body = req.postDataJSON();
       const s = {

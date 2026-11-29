@@ -19,9 +19,10 @@ test('church profile is shared, maintainer-only and revision checked', async (t)
       },
     },
   };
-  t.mock.method(globalThis, 'fetch', async (_, options) =>
-    Response.json({ data: { id: Number(options.headers.Authorization.split(' ')[1]) } }),
-  );
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(options.redirect, 'manual');
+    return Response.json({ data: { id: Number(options.headers.Authorization.split(' ')[1]) } });
+  });
   async function call(person, body) {
     const token = await seal(
       { purpose: 'session', accessToken: String(person), expiresAt: Date.now() + 60000 },

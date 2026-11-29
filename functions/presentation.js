@@ -8,8 +8,9 @@ export async function onRequest({ request, env }) {
   if (request.method === 'PUT' && !sameOrigin(request, env)) return json({}, 403);
   const identity = await fetch(CHURCHTOOLS_ORIGIN + '/api/whoami?only_allow_authenticated=true', {
     headers: { Authorization: 'Bearer ' + current.accessToken },
-    redirect: 'error',
+    redirect: 'manual',
   });
+  if (identity.status >= 300 && identity.status < 400) return json({}, 502);
   if (!identity.ok) return json({}, identity.status);
   const id = (await identity.json()).data?.id;
   const canEdit =

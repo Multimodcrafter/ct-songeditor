@@ -1,23 +1,27 @@
 import { useEffect, useState } from 'react';
-import { isSngFile, newestFile, type Arrangement, type ChurchToolsApi, type Song } from '../api/churchtools';
+import { isSngFile, newestFile, type Arrangement, type ChurchToolsApi, type ChurchToolsFile, type Song } from '../api/churchtools';
 import { decodeSongBeamer, usable } from './songbeamer';
 
 export type Health = 'Defekt' | 'Bereit' | 'Unbekannt' | 'Wird geprüft';
 
-export function useLibraryHealth(api: ChurchToolsApi, songs: Song[], cache: Map<string, Health>) {
+function fileKey(a: Arrangement, file: ChurchToolsFile) {
+  return [a.id,file.fileUrl,file.id,file.meta?.modifiedDate].join('/');
+}
+
+export function useLibraryHealth(api: ChurchToolsApi, songs: Song[], cache: Map<string, Health>, selected?: Song) {
   const [health, mark] = useState<Record<number, Health>>({});
   useEffect(() => {
     let active = true;
-    const queue = songs.flatMap((s) => s.arrangements ?? []);
+    const queue = [...(selected?.arrangements ?? [])];
     async function worker() {
       while (active && queue.length) {
         const a = queue.shift()!;
         let status: Health = 'Unbekannt';
         try {
-          const file = newestFile((await api.getArrangementFiles(a.id)).filter(isSngFile));
+          const file = newestFile((a.files ?? await api.getArrangementFiles(a.id)).filter(isSngFile));
           if (!file) status = 'Defekt';
           else {
-            const key = [a.id, file.id, file.meta?.modifiedDate].join('/');
+            const key = fileKey(a,file);
             status =
               cache.get(key) ??
               (usable(decodeSongBeamer(await api.downloadFile(file))) ? 'Bereit' : 'Defekt');
@@ -30,12 +34,20 @@ export function useLibraryHealth(api: ChurchToolsApi, songs: Song[], cache: Map<
       }
     }
     mark({});
-    void Promise.all(Array.from({ length: 4 }, worker));
+    void worker();
     return () => {
       active = false;
     };
-  }, [api, songs, cache]);
-  const arrangementHealth = (a: Arrangement): Health => health[a.id] ?? 'Wird geprüft';
+  }, [api, selected, cache]);
+  function arrangementHealth(a: Arrangement): Health {
+    if (a.files) {
+      const file = newestFile(a.files.filter(isSngFile));
+      if (!file) return 'Defekt';
+      const known = cache.get(fileKey(a,file));
+      if (known) return known;
+    }
+    return health[a.id] ?? (selected?.arrangements?.includes(a) ? 'Wird geprüft' : 'Unbekannt');
+  }
   function songHealth(s: Song): Health {
     const states = (s.arrangements ?? []).map(arrangementHealth);
     if (states.includes('Bereit')) return 'Bereit';
