@@ -89,7 +89,7 @@ export default function Library({ api, songs, song, query, filter, select, refre
   return (
     <main className="controls">
       <fieldset disabled={busy}>
-        <h1>Liedbibliothek</h1>
+        <header className="page-heading"><h1>Liedbibliothek</h1>
         <button
           onClick={() =>
             run(async () => {
@@ -100,6 +100,7 @@ export default function Library({ api, songs, song, query, filter, select, refre
         >
           {create ? 'Formular schließen' : 'Lied erstellen'}
         </button>
+        </header>
         {create && (
           <section className="panel">
             <h2>Neues Lied</h2>
@@ -188,7 +189,7 @@ export default function Library({ api, songs, song, query, filter, select, refre
             </form>
           </section>
         )}
-        <div className="library-grid">
+        <div className={song ? "library-grid" : "library-grid browse"}>
           <section className="panel">
             <label>
               Lieder filtern
@@ -213,7 +214,7 @@ export default function Library({ api, songs, song, query, filter, select, refre
                     }}
                   >
                     {s.name}
-                    <small>{songHealth(s)}</small>
+                    <small className="health" data-health={songHealth(s)}>{songHealth(s)}</small>
                   </button>
                 ))}
             </div>
@@ -223,8 +224,8 @@ export default function Library({ api, songs, song, query, filter, select, refre
               <h2>{song.name}</h2>
               {arranged.map((a) => (
                 <div className="management-row" key={a.id}>
-                  <strong>{a.name}</strong> {a.isDefault && ' · Standard'} · {arrangementHealth(a)}
-                  <button onClick={() => open(a.id)}>Folien bearbeiten</button>
+                  <div className="arrangement-heading"><strong>{a.name}</strong> {a.isDefault && <span>Standard</span>} <small className="health" data-health={arrangementHealth(a)}>{arrangementHealth(a)}</small></div>
+                  <button className="primary" onClick={() => open(a.id)}>Folien bearbeiten</button>
                   <button
                     onClick={() =>
                       run(async () => {

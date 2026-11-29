@@ -243,11 +243,7 @@ export default function App() {
       </label>
     </fieldset>
   );
-  return (
-    <div className="app-shell">
-      <header className="topbar">
-        <strong>ChurchTools · Liededitor</strong>
-        <ConnectionPanel
+  const connection = (<ConnectionPanel
           authenticated={auth.authenticated}
           configured={auth.configured}
           busy={busy}
@@ -259,7 +255,12 @@ export default function App() {
                 setAuth((a) => ({ ...a, authenticated: false }));
               });
           }}
-        />
+        />);
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="wordmark"><i aria-hidden="true">♫</i><span>ChurchTools <b>Liededitor</b></span></div>
+        {auth.authenticated && connection}
       </header>
       {error && (
         <div className="global-alert error-alert" role="alert">
@@ -270,10 +271,10 @@ export default function App() {
       {message && <p role="status">{message}</p>}
       {auth.authenticated ? (
         <>
-          <nav className="views">
-            <a href="#library">Liedbibliothek</a>
-            <a href="#events">Ablaufpläne</a>
-            <a href="#settings">Gemeindeeinstellungen</a>
+          <nav className="views" aria-label="Hauptnavigation">
+            <a href="#library" aria-current={route === '#library' ? 'page' : undefined}>Liedbibliothek</a>
+            <a href="#events" aria-current={route === '#events' ? 'page' : undefined}>Ablaufpläne</a>
+            <a href="#settings" aria-current={route === '#settings' ? 'page' : undefined}>Gemeindeeinstellungen</a>
           </nav>
           {match ? (
             editor && song && arrangement ? (
@@ -327,8 +328,8 @@ export default function App() {
           )}
         </>
       ) : (
-        <main className="panel">
-          <h1>Mit ChurchTools anmelden</h1>
+        <main className="login-card"><div className="record" aria-hidden="true" />
+          <section><h1>Liedbibliothek</h1>{connection}</section>
         </main>
       )}
     </div>
