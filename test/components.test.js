@@ -50,3 +50,42 @@ test('connection panel exposes OAuth actions and no credential input', async () 
   assert.match(await render('ConnectionPanel', { ...props, authenticated: true }), /Abmelden/);
   assert.match(await render('ConnectionPanel', { ...props, configured: false }), /Die Anmeldung wird noch eingerichtet/);
 });
+
+test('schedule archive preserves visible positions, portable references and binary files', async () => {
+  const { scheduleArchive } = await vite.ssrLoadModule('/src/lib/schedule.ts');
+  const { defaults } = await vite.ssrLoadModule('/src/lib/presentation.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const file = (id,name) => ({id,name,filename:name});
+  const contents = new Map([
+    [1,Buffer.from("#Title=Ä\r\n#BackgroundImage=Import\\scene.jpg\r\n---\r\nVers 1\r\nHallo")],
+    [2,Buffer.from([255,0,129])], [3,Buffer.from([0,19,255])],
+    [4,Buffer.from('#Title=B\n---\nWelt')], [5,Buffer.from([1,2])]
+  ]);
+  const api = {
+    getArrangementFiles: async id=> id===11?[file(1,'../Ä.sng'),file(2,'scene.jpg')]:[file(4,'ä.sng')],
+    downloadFile:async f=>Uint8Array.from(contents.get(f.id)).buffer,
+    data:async path=>path.includes('/3/')?file(3,'aux.png'):file(5,'AUX.png')
+  };
+  const savedFetch=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(new Uint8Array([2]),{headers:{'content-type':'image/jpeg'}});
+  const event={id:7,eventFiles:[{domainIdentifier:'3'},{domainIdentifier:'3'},{domainIdentifier:'5'}]};
+  const item=(title,id,time='today')=>({title,type:'song',song:{arrangementId:id},startTimes:{7:time}});
+  const agenda={items:[item("Ä's",11),item('Verborgen',0,null),item('Wiederholung',11),item('Ende',12)]};
+  try {
+    const zip=unzipSync(new Uint8Array(await (await scheduleArchive(api,event,agenda,defaults,()=>{})).arrayBuffer()));
+    const col=strFromU8(zip['Schedule.col']);
+    assert.doesNotMatch(col,/Verborgen|\.\.\\/);
+    assert.match(col,/Wiederholung/);
+    assert.equal((col.match(/FileName = /g) ?? []).length,5);
+    assert.match(col,/#196/);
+    assert.equal(Object.keys(zip).filter(k=>k.startsWith('Songs/')).length,2);
+    assert.match(strFromU8(zip['Songs/Ä.sng']),/#BackgroundImage=scene.jpg/);
+    assert.match(strFromU8(zip['Songs/2-ä.sng']),/#FontSize=30/);
+    assert.deepEqual([...zip['Files/_aux.png']],[0,19,255]);
+    assert.deepEqual([...zip['Backgrounds/scene.jpg']],[255,0,129]);
+    assert.ok(zip['Files/2-_AUX.png']);
+    assert.match(strFromU8(zip['BGImgProfiles.cfg']),/scene.jpg/);
+    assert.match(strFromU8(zip['BGProfiles.cfg']),/Lang2Color = 16743805/);
+    await assert.rejects(scheduleArchive({...api,getArrangementFiles:async()=>[]},event,agenda,defaults,()=>{}),/fehlt/);
+  } finally {globalThis.fetch=savedFetch;}
+});

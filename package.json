@@ -9,18 +9,21 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "pages:dev": "npm run build && wrangler pages dev",
-    "deploy": "npm run build && wrangler pages deploy"
+    "deploy": "npm run build && wrangler pages deploy",
+    "test:browser": "node --test test/browser/workflow.js"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
+    "fflate": "^0.8.3",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "typescript": "latest",
+    "vite": "latest"
   },
   "devDependencies": {
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "playwright-core": "^1.65.1",
     "wrangler": "latest"
   }
 }

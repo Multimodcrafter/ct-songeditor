@@ -1,309 +1,336 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChurchToolsApi,
-  isSngFile,
-  newestFile,
-  type Arrangement,
-  type ChurchToolsFile,
-  type Song,
-} from './api/churchtools';
-import ConnectionPanel from './components/ConnectionPanel';
+import { useEffect, useRef, useState } from 'react';
+import { ChurchToolsApi, isSngFile, newestFile, type ChurchToolsFile, type Song } from './api/churchtools';
 import { consumeAuthError, getSession, login, logout, type AuthSession } from './api/auth';
-import SongBrowser from './components/SongBrowser';
+import ConnectionPanel from './components/ConnectionPanel';
 import SongEditor from './components/SongEditor';
+import Library from './components/Library';
+import type { Health } from './lib/useLibraryHealth';
+import Schedules from './components/Schedules';
+import SettingsPage from './components/SettingsPage';
 import { decodeSongBeamer, serializeSongBeamer, type ParsedSongBeamer } from './lib/songbeamer';
+import { backgrounds, defaults, imageFile, imageRef, settings, type Settings } from './lib/presentation';
 
-type EditorState = {
-  file: ChurchToolsFile;
-  document: ParsedSongBeamer;
-  lyricsText: string;
-  verseOrder: string[];
-  originalLyricsText: string;
-  originalVerseOrder: string[];
+type Editor = {
+  doc: ParsedSongBeamer;
+  file?: ChurchToolsFile;
+  files: ChurchToolsFile[];
+  lyrics: string;
+  order: string[];
+  bg: string;
+  upload?: File;
 };
-
-const initialAuthError = consumeAuthError();
-// Remove credentials left by the former manual-token login.
+const authError = consumeAuthError();
 sessionStorage.removeItem('churchtools-login-token');
 
 export default function App() {
   const [auth, setAuth] = useState<AuthSession>({ authenticated: false, configured: false });
-  const [authBusy, setAuthBusy] = useState(true);
-  const [api] = useState(() => new ChurchToolsApi(() => setAuth((current) => ({ ...current, authenticated: false }))));
-  const [songs, setSongs] = useState<Song[]>([]);
-  const [selectedSong, setSelectedSong] = useState<Song | null>(null);
-  const [arrangements, setArrangements] = useState<Arrangement[]>([]);
-  const [selectedArrangement, setSelectedArrangement] = useState<Arrangement | null>(null);
-  const [editor, setEditor] = useState<EditorState | null>(null);
-  const [filter, setFilter] = useState('');
-  const [loadingSongs, setLoadingSongs] = useState(false);
-  const [loadingArrangements, setLoadingArrangements] = useState(false);
-  const [loadingEditor, setLoadingEditor] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(initialAuthError);
-  const messageTimer = useRef<number | null>(null);
-
-  const dirty = Boolean(
-    editor &&
-      (editor.lyricsText !== editor.originalLyricsText ||
-        editor.verseOrder.join('\u0000') !== editor.originalVerseOrder.join('\u0000')),
-  );
-
-  const filteredSongs = useMemo(() => {
-    const query = filter.trim().toLocaleLowerCase();
-    if (!query) return songs;
-    return songs.filter((song) => {
-      const haystack = [song.name, song.author, song.category?.name, song.category?.nameTranslated]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase();
-      return haystack.includes(query);
-    });
-  }, [filter, songs]);
-
+  const [api] = useState(() => new ChurchToolsApi(() => setAuth((a) => ({ ...a, authenticated: false }))));
+  const [healthCache] = useState(() => new Map<string, Health>());
+  const [songs, list] = useState<Song[]>([]);
+  const [songId, select] = useState<number>();
+  const [query, filter] = useState('');
+  const [route, show] = useState(location.hash || '#library');
+  const [profile, update] = useState<Settings>();
+  const [editor, set] = useState<Editor>();
+  const [bgUrl, image] = useState('');
+  const [busy, wait] = useState(false);
+  const [revision, reload] = useState(0);
+  const [error, report] = useState<string | null>(authError);
+  const [message, notify] = useState('');
+  const match = /^#editor\/(\d+)\/(\d+)$/.exec(route);
+  const song = songs.find((s) => s.id === (match ? Number(match[1]) : songId));
+  const arrangement = song?.arrangements?.find((a) => a.id === Number(match?.[2]));
+  const dirty =
+    !!editor &&
+    (editor.lyrics !== editor.doc.lyricsText ||
+      editor.order.join('\0') !== editor.doc.verseOrder.join('\0') ||
+      editor.bg !== imageRef(editor.doc));
+  const guarded = useRef(false);
+  guarded.current = dirty || busy;
+  useEffect(() => {
+    function change() {
+      if (guarded.current && (busy || !confirm('Nicht gespeicherte Änderungen verwerfen?'))) {
+        history.replaceState(null, '', route);
+        return;
+      }
+      set(undefined);
+      if (location.hash === '#settings') update(undefined);
+      notify('');
+      report(null);
+      show(location.hash || '#library');
+    }
+    function unload(e: BeforeUnloadEvent) {
+      if (guarded.current) e.preventDefault();
+    }
+    window.addEventListener('hashchange', change);
+    window.addEventListener('beforeunload', unload);
+    return () => {
+      window.removeEventListener('hashchange', change);
+      window.removeEventListener('beforeunload', unload);
+    };
+  }, [route, busy]);
+  useEffect(() => {
+    void getSession()
+      .then(setAuth)
+      .catch((e) => report(String(e)));
+  }, []);
+  async function refresh() {
+    list(await api.getSongs());
+  }
   useEffect(() => {
     let active = true;
-    void getSession().then(async (current) => {
-      if (!active) return;
-      setAuth(current);
-      if (current.authenticated) await loadSongs();
-    }).catch((err) => {
-      if (active) setError(toErrorMessage(err));
-    }).finally(() => {
-      if (active) setAuthBusy(false);
-    });
+    if (auth.authenticated) {
+      void api
+        .getSongs()
+        .then((v) => active && list(v))
+        .catch((e) => active && report(String(e)));
+    } else {
+      healthCache.clear();
+      list([]);
+      set(undefined);
+      update(undefined);
+    }
     return () => {
       active = false;
-      if (messageTimer.current) window.clearTimeout(messageTimer.current);
     };
-  }, []);
-
-  function notify(text: string) {
-    setMessage(text);
-    if (messageTimer.current) window.clearTimeout(messageTimer.current);
-    messageTimer.current = window.setTimeout(() => setMessage(null), 3500);
-  }
-
-  async function loadSongs(client = api) {
-    setLoadingSongs(true);
-    setError(null);
-    try {
-      const loaded = await client.getSongs();
-      setSongs(loaded);
-      if (selectedSong) {
-        const updatedSelected = loaded.find((song) => song.id === selectedSong.id) ?? null;
-        setSelectedSong(updatedSelected);
+  }, [auth.authenticated, api]);
+  useEffect(() => {
+    if (!auth.authenticated || !(route === '#settings' || route.startsWith('#editor/'))) return;
+    let active = true;
+    void settings()
+      .then((value) => {
+        if (active) update(value);
+      })
+      .catch((e) => active && report(String(e)));
+    return () => {
+      active = false;
+    };
+  }, [route, auth.authenticated]);
+  useEffect(() => {
+    let active = true;
+    set(undefined);
+    if (arrangement && song) {
+      const title = song.name.replace(/[\r\n]/g, ' ');
+      void (async () => {
+        const files = await api.getArrangementFiles(arrangement.id);
+        const file = newestFile(files.filter(isSngFile));
+        const bytes = file
+          ? await api.downloadFile(file)
+          : new TextEncoder().encode('#Title=' + title + '\r\n---\r\n').buffer;
+        const doc = decodeSongBeamer(bytes);
+        if (active)
+          set({ doc, file, files, lyrics: doc.lyricsText, order: doc.verseOrder, bg: imageRef(doc) });
+      })().catch((e) => active && report(String(e)));
+    }
+    return () => {
+      active = false;
+    };
+  }, [arrangement?.id, revision, song?.name, api]);
+  const bg = editor?.bg || profile?.profile.background || defaults.background;
+  const files = editor?.files,
+    upload = editor?.upload;
+  useEffect(() => {
+    let active = true;
+    let url = '';
+    image('');
+    if (!files) return;
+    if (backgrounds.includes(bg)) {
+      image('/backgrounds/' + bg);
+      return;
+    }
+    void (async () => {
+      const blob = upload ?? new Blob([await api.downloadFile(imageFile(bg, files))]);
+      if (active) {
+        url = URL.createObjectURL(blob);
+        image(url);
       }
-    } catch (err) {
-      setError(toErrorMessage(err));
+    })().catch((e) => active && report(String(e)));
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [bg, files, upload, api]);
+  async function run(action: () => Promise<void>) {
+    wait(true);
+    report(null);
+    try {
+      await action();
+    } catch (e) {
+      report(String(e));
     } finally {
-      setLoadingSongs(false);
+      wait(false);
     }
   }
-
-  async function signIn() {
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen verwerfen und zur Anmeldung wechseln?')) return;
-    setAuthBusy(true);
-    try { await login(); } catch (err) { setError(toErrorMessage(err)); setAuthBusy(false); }
-  }
-
-  async function signOut() {
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen verwerfen und abmelden?')) return;
-    setAuthBusy(true);
-    try {
-      await logout();
-      setAuth((current) => ({ ...current, authenticated: false }));
-      setSongs([]);
-      setSelectedSong(null);
-      setSelectedArrangement(null);
-      setArrangements([]);
-      setEditor(null);
-      setError(null);
-      setMessage(null);
-    } catch (err) { setError(toErrorMessage(err)); }
-    finally { setAuthBusy(false); }
-  }
-
-  async function selectSong(song: Song) {
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen verwerfen?')) return;
-    setSelectedSong(song);
-    setSelectedArrangement(null);
-    setEditor(null);
-    setLoadingArrangements(true);
-    setError(null);
-    try {
-      const loaded = await api.getArrangements(song.id);
-      setArrangements(loaded);
-    } catch (err) {
-      setArrangements([]);
-      setError(toErrorMessage(err));
-    } finally {
-      setLoadingArrangements(false);
-    }
-  }
-
-  async function selectArrangement(arrangement: Arrangement) {
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen verwerfen?')) return;
-    setSelectedArrangement(arrangement);
-    await openArrangement(arrangement);
-  }
-
-  async function openArrangement(arrangement: Arrangement) {
-    setLoadingEditor(true);
-    setEditor(null);
-    setError(null);
-    try {
-      const files = await api.getArrangementFiles(arrangement.id);
-      const sngFiles = files.filter(isSngFile);
-      const current = newestFile(sngFiles);
-      if (!current) {
-        throw new Error(`Das Arrangement „${arrangement.name}“ enthält keine .sng-Datei.`);
-      }
-      const bytes = await api.downloadFile(current);
-      const parsed = decodeSongBeamer(bytes);
-      setEditor({
-        file: current,
-        document: parsed,
-        lyricsText: parsed.lyricsText,
-        verseOrder: [...parsed.verseOrder],
-        originalLyricsText: parsed.lyricsText,
-        originalVerseOrder: [...parsed.verseOrder],
-      });
-    } catch (err) {
-      setError(toErrorMessage(err));
-    } finally {
-      setLoadingEditor(false);
-    }
-  }
-
   async function save() {
-    if (!editor || !selectedArrangement || !auth.authenticated) return;
-    setSaving(true);
-    setError(null);
-
-    try {
-      const bytes = serializeSongBeamer(editor.document, editor.lyricsText, editor.verseOrder);
-      const filesBefore = await api.getArrangementFiles(selectedArrangement.id);
-      const oldSngFiles = filesBefore.filter(isSngFile);
-      const filename = editor.file.name.toLowerCase().endsWith('.sng')
-        ? editor.file.name
-        : `${editor.document.title || 'Lied'}.sng`;
-
-      const uploaded = await api.uploadArrangementFile(selectedArrangement.id, filename, bytes);
-      const staleFiles = oldSngFiles.filter((file) => file.id !== uploaded.id);
-      const deleteResults = await Promise.allSettled(staleFiles.map((file) => api.deleteFile(file.id)));
-      const failedDeletes = deleteResults.filter((result) => result.status === 'rejected').length;
-
-      const savedDocument = decodeSongBeamer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      setEditor({
-        file: uploaded,
-        document: savedDocument,
-        lyricsText: editor.lyricsText,
-        verseOrder: [...editor.verseOrder],
-        originalLyricsText: editor.lyricsText,
-        originalVerseOrder: [...editor.verseOrder],
+    if (!editor || !arrangement) return;
+    await run(async () => {
+      const attachments = await api.getArrangementFiles(arrangement.id);
+      const existing = attachments.filter(isSngFile);
+      if (newestFile(existing)?.id !== editor.file?.id)
+        throw new Error('Die Datei wurde geändert. Bitte neu laden.');
+      if (editor.upload && !attachments.some((file) => file.name === editor.bg))
+        await api.uploadArrangementFile(
+          arrangement.id,
+          editor.bg,
+          new Uint8Array(await editor.upload.arrayBuffer()),
+          editor.upload.type,
+        );
+      const bytes = serializeSongBeamer(editor.doc, editor.lyrics, editor.order, {
+        BackgroundImage: editor.bg,
       });
+      const uploaded = await api.uploadArrangementFile(
+        arrangement.id,
+        editor.file?.name.toLowerCase().endsWith('.sng') ? editor.file.name : 'Lied.sng',
+        bytes,
+      );
+      const removed = await Promise.allSettled(
+        existing.filter((f) => f.id !== uploaded.id).map((f) => api.deleteFile(f.id)),
+      );
+      const doc = decodeSongBeamer(bytes.buffer);
+      set({ ...editor, doc, file: uploaded, lyrics: doc.lyricsText, order: doc.verseOrder });
+      notify(
+        removed.some((r) => r.status === 'rejected')
+          ? 'Gespeichert. Frühere Datei konnte nicht entfernt werden.'
+          : 'In ChurchTools gespeichert.',
+      );
+      await refresh();
+      reload((n) => n + 1);
+    });
+  }
+  const edit = (patch: Partial<Editor>) => set((prev) => prev && { ...prev, ...patch });
+  async function choose(file?: File) {
+    if (!file) return;
+    await run(async () => {
+      const bitmap = await createImageBitmap(file);
 
-      if (failedDeletes > 0) {
-        notify(`Gespeichert. ${failedDeletes} vorherige .sng-Datei(en) konnten nicht entfernt werden.`);
-      } else {
-        notify('In ChurchTools gespeichert.');
+      // Store other browser-decodable formats as PNG for SongBeamer.
+      let source = file;
+      if (!['image/jpeg', 'image/png'].includes(file.type)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error('Bildkonvertierung fehlgeschlagen.'))),
+            'image/png',
+          ),
+        );
+        source = new File([blob], 'Bild.png', { type: 'image/png' });
       }
-    } catch (err) {
-      setError(toErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+      bitmap.close();
+      edit({
+        bg: 'CT-' + crypto.randomUUID() + '.' + (source.type === 'image/png' ? 'png' : 'jpg'),
+        upload: source,
+      });
+    });
   }
-
-  function reloadEditor() {
-    if (!selectedArrangement) return;
-    if (dirty && !window.confirm('Nicht gespeicherte Änderungen verwerfen und die Datei aus ChurchTools neu laden?')) return;
-    void openArrangement(selectedArrangement);
-  }
-
+  const controls = editor && (
+    <fieldset className="controls" disabled={busy}>
+      <label>
+        Liedhintergrund
+        <select value={editor.bg} onChange={(e) => edit({ bg: e.target.value, upload: undefined })}>
+          <option value="">Gemeindestandard</option>
+          {backgrounds.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+          {editor.bg && !backgrounds.includes(editor.bg) && <option>{editor.bg}</option>}
+        </select>
+      </label>
+      <label>
+        Eigenes Bild
+        <input type="file" accept="image/*" onChange={(e) => choose(e.target.files?.[0])} />
+      </label>
+    </fieldset>
+  );
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">CT</div>
-          <div>
-            <strong>Liededitor</strong>
-            <span>ChurchTools · SongBeamer</span>
-          </div>
-        </div>
-        <ConnectionPanel authenticated={auth.authenticated} configured={auth.configured} onLogin={signIn} onLogout={signOut} busy={authBusy || loadingSongs || loadingArrangements || loadingEditor || saving} />
-      </header>
-
-      {error ? (
-        <div className="global-alert error-alert" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)}>Schließen</button>
-        </div>
-      ) : null}
-      {message ? <div className="toast" role="status">{message}</div> : null}
-
-      <div className="workspace">
-        <SongBrowser
-          songs={filteredSongs}
-          selectedSongId={selectedSong?.id ?? null}
-          arrangements={arrangements}
-          selectedArrangementId={selectedArrangement?.id ?? null}
-          query={filter}
-          loadingSongs={loadingSongs}
-          loadingArrangements={loadingArrangements}
-          onQueryChange={setFilter}
-          onSelectSong={selectSong}
-          onSelectArrangement={selectArrangement}
+        <strong>ChurchTools · Liededitor</strong>
+        <ConnectionPanel
+          authenticated={auth.authenticated}
+          configured={auth.configured}
+          busy={busy}
+          onLogin={() => run(login)}
+          onLogout={() => {
+            if (!dirty || confirm('Änderungen verwerfen und abmelden?'))
+              void run(async () => {
+                await logout();
+                setAuth((a) => ({ ...a, authenticated: false }));
+              });
+          }}
         />
-
-        {loadingEditor ? (
-          <main className="editor-pane centered-state">
-            <div className="loader" />
-            <h2>SongBeamer-Datei wird geladen …</h2>
-          </main>
-        ) : null}
-
-        {!loadingEditor && editor && selectedSong && selectedArrangement ? (
-          <SongEditor
-            song={selectedSong}
-            arrangement={selectedArrangement}
-            file={editor.file}
-            document={editor.document}
-            lyricsText={editor.lyricsText}
-            verseOrder={editor.verseOrder}
-            dirty={dirty}
-            saving={saving}
-            authenticated={auth.authenticated}
-            onLyricsChange={(lyricsText) => setEditor((current) => current ? { ...current, lyricsText } : current)}
-            onVerseOrderChange={(verseOrder) => setEditor((current) => current ? { ...current, verseOrder } : current)}
-            onSave={save}
-            onReload={reloadEditor}
-          />
-        ) : null}
-
-        {!loadingEditor && !editor ? (
-          <main className="editor-pane welcome-state">
-            <div className="welcome-card">
-              <span className="eyebrow">ChurchTools-Liedbibliothek</span>
-              <h1>{auth.authenticated ? 'Wähle ein Arrangement und bearbeite seine SongBeamer-Datei.' : 'Melde dich mit ChurchTools an, um deine Lieder zu bearbeiten.'}</h1>
-              <p>
-                Bearbeite Liedtexte, teile sie mit <code>---</code> in Folien auf und lege die Versreihenfolge fest.
-                Die Vorschau zeigt auch mehrsprachige Lieder. Beim Speichern bleiben die SongBeamer-Metadaten erhalten.
-              </p>
-              <div className="flow-diagram" aria-label="Arbeitsablauf">
-                <span>Lied</span><b>→</b><span>Arrangement</span><b>→</b><span>Bearbeiten</span><b>→</b><span>Speichern</span>
-              </div>
-            </div>
-          </main>
-        ) : null}
-      </div>
+      </header>
+      {error && (
+        <div className="global-alert error-alert" role="alert">
+          {error}
+          <button onClick={() => report(null)}>Schließen</button>
+        </div>
+      )}
+      {message && <p role="status">{message}</p>}
+      {auth.authenticated ? (
+        <>
+          <nav className="views">
+            <a href="#library">Liedbibliothek</a>
+            <a href="#events">Ablaufpläne</a>
+            <a href="#settings">Gemeindeeinstellungen</a>
+          </nav>
+          {match ? (
+            editor && song && arrangement ? (
+              <fieldset className="editor-field" disabled={busy}>
+                <SongEditor
+                  song={song}
+                  arrangement={arrangement}
+                  file={editor.file}
+                  document={editor.doc}
+                  lyricsText={editor.lyrics}
+                  verseOrder={editor.order}
+                  profile={profile?.profile ?? defaults}
+                  backgroundUrl={bgUrl}
+                  backgroundControls={controls}
+                  dirty={dirty}
+                  saving={busy}
+                  authenticated
+                  onSave={save}
+                  onReload={() => {
+                    if (!dirty || confirm('Änderungen verwerfen?')) reload((n) => n + 1);
+                  }}
+                  onLyricsChange={(lyrics) => edit({ lyrics })}
+                  onVerseOrderChange={(order) => edit({ order })}
+                />
+              </fieldset>
+            ) : (
+              <p>Arrangement wird geladen oder ist nicht verfügbar.</p>
+            )
+          ) : route === '#events' ? (
+            <Schedules api={api} songs={songs} cache={healthCache} />
+          ) : route === '#settings' ? (
+            profile ? (
+              <SettingsPage value={profile} saved={update} />
+            ) : (
+              <button onClick={() => run(async () => update(await settings()))}>Gemeindeprofil laden</button>
+            )
+          ) : (
+            <Library
+              cache={healthCache}
+              api={api}
+              songs={songs}
+              song={song}
+              query={query}
+              filter={filter}
+              select={select}
+              refresh={refresh}
+              open={(id) => {
+                location.hash = 'editor/' + song?.id + '/' + id;
+              }}
+            />
+          )}
+        </>
+      ) : (
+        <main className="panel">
+          <h1>Mit ChurchTools anmelden</h1>
+        </main>
+      )}
     </div>
   );
-}
-
-function toErrorMessage(error: unknown): string {
-  if (error instanceof TypeError) return 'Die Verbindung ist fehlgeschlagen. Bitte prüfe deine Internetverbindung und versuche es erneut.';
-  return error instanceof Error ? error.message : String(error);
 }

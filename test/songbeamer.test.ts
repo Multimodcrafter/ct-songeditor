@@ -61,3 +61,12 @@ test('serialization preserves BOM, line endings, custom metadata and unmarked co
 test('multilingual lyrics remain in alternating groups with blank line spacers', () => {
   assert.deepEqual(groupAlternatingLanguages(['Deutsch', 'English', '', 'Noch eine Zeile'], 2), [['Deutsch', 'English'], [''], ['Noch eine Zeile']]);
 });
+
+test('legacy Windows lyrics survive UTF-8 export and portable background replacement', () => {
+  const legacy = Buffer.from('#Title=Grüße\r\n#BackgroundImage=C:\\old\\bild.jpg\r\n---\r\nVers 1\r\nGrüße\r\n','latin1');
+  const document = decodeSongBeamer(Uint8Array.from(legacy).buffer);
+  const exported = decodeSongBeamer(serializeSongBeamer(document,document.lyricsText,[],{BackgroundImage:'bild.jpg'}).buffer);
+  assert.equal(exported.title,'Grüße');
+  assert.match(exported.lyricsText,/Grüße/);
+  assert.deepEqual(exported.metadataLines.filter(line=>line.startsWith('#BackgroundImage')),['#BackgroundImage=bild.jpg']);
+});

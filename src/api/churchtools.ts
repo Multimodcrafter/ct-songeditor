@@ -1,3 +1,4 @@
+import { decodeSongBeamer, usable } from '../lib/songbeamer';
 export type SongCategory = {
   id: number;
   name: string;
@@ -15,6 +16,9 @@ export type Arrangement = {
   beat: string | null;
   description: string | null;
   duration: number | null;
+  source?: { id: number } | null;
+  sourceReference?: string | null;
+  sourceId?: number | null;
 };
 
 export type Song = {
@@ -58,6 +62,28 @@ type ApiEnvelope<T> = {
 export const CHURCHTOOLS_ORIGIN = 'https://nl.church.tools';
 const PROXY_BASE = '/ct-proxy';
 
+export type CTEvent = {
+  id: number;
+  name: string;
+  startDate: string;
+  eventFiles: { domainIdentifier: string }[];
+};
+export type AgendaItem = {
+  id: number;
+  type: 'text' | 'song' | 'header';
+  title: string | null;
+  startTimes: Record<string, string | null>;
+  song?: { arrangementId: number; title: string; arrangement: string } | null;
+};
+export type Agenda = { isLocked: boolean; items: AgendaItem[] };
+export type Match = { title: string; authors: string[]; copyrights: string[]; songNumber: string };
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 export class ChurchToolsApi {
   constructor(private readonly onSessionExpired: () => void = () => {}) {}
 
@@ -81,11 +107,42 @@ export class ChurchToolsApi {
     });
 
     this.checkAuthentication(response);
-    if (!response.ok) throw new Error(response.status === 403
-      ? 'Du hast für diese Aktion keine Berechtigung in ChurchTools.'
-      : `Die ChurchTools-Anfrage ist fehlgeschlagen (Status ${response.status}). Bitte versuche es erneut.`);
+    if (!response.ok)
+      throw new ApiError(
+        response.status,
+        response.status === 403
+          ? 'Du hast für diese Aktion keine Berechtigung in ChurchTools.'
+          : `Die ChurchTools-Anfrage ist fehlgeschlagen (Status ${response.status}). Bitte versuche es erneut.`,
+      );
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
+  }
+
+  async data<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    const result = await this.request<ApiEnvelope<T>>(path, { method, body: JSON.stringify(body) });
+    return result?.data;
+  }
+
+  async events(page: number) {
+    const result = await this.request<ApiEnvelope<CTEvent[]>>(
+      `/events?from=${new Date().toLocaleDateString('sv-SE')}&direction=forward&canceled=false&page=${page}&limit=30`,
+    );
+    const lastPage = result.meta?.pagination?.lastPage;
+    return {
+      events: result.data,
+      more: lastPage === undefined ? result.data.length === 30 : page < lastPage,
+    };
+  }
+
+  agenda(id: number) {
+    return this.data<Agenda>(`/events/${id}/agenda`);
+  }
+
+  async lyrics(songId: number, arrangementId: number) {
+    const files = await this.getArrangementFiles(arrangementId);
+    const active = newestFile(files.filter(isSngFile));
+    if (active && usable(decodeSongBeamer(await this.downloadFile(active)))) return;
+    await this.data(`/songs/${songId}/arrangements/${arrangementId}/files/ccli`, 'POST', { type: 'lyrics' });
   }
 
   async getSongs(query = ''): Promise<Song[]> {
@@ -137,8 +194,12 @@ export class ChurchToolsApi {
       const type = response.headers.get('Content-Type') ?? '';
       const detail = type.includes('application/json')
         ? (await response.json().catch(() => null))?.error
-        : type.includes('text/plain') ? (await response.text()).trim() : '';
-      throw new Error(`Die Datei „${file.name}“ konnte nicht heruntergeladen werden (Status ${response.status}).${detail ? ` ChurchTools: ${detail}` : ''}`);
+        : type.includes('text/plain')
+          ? (await response.text()).trim()
+          : '';
+      throw new Error(
+        `Die Datei „${file.name}“ konnte nicht heruntergeladen werden (Status ${response.status}).${detail ? ` ChurchTools: ${detail}` : ''}`,
+      );
     }
     const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
     if (type === 'text/html' || type === 'application/xhtml+xml') {
@@ -151,10 +212,11 @@ export class ChurchToolsApi {
     arrangementId: number,
     filename: string,
     bytes: Uint8Array,
+    mime = 'text/plain;charset=utf-8',
   ): Promise<ChurchToolsFile> {
     const data = new FormData();
     const ownedBytes = new Uint8Array(bytes);
-    const blob = new Blob([ownedBytes.buffer], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([ownedBytes.buffer], { type: mime });
     data.append('files[]', blob, filename);
     const result = await this.request<ApiEnvelope<ChurchToolsFile[]>>(
       `/files/song_arrangement/${arrangementId}`,

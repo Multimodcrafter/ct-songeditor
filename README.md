@@ -227,3 +227,36 @@ For later deployments, only `npm run deploy` is needed.
 - If an arrangement has multiple `.sng` files, the editor opens the newest file by `meta.modifiedDate`/`meta.createdDate`, falling back to the highest file ID.
 - Save removes all previous `.sng` files for that arrangement after the replacement upload succeeds; non-`.sng` files are untouched.
 - If a verse-order item references a missing slide label, the editor shows a warning and omits that missing item from the preview.
+
+## Library, schedules and presentation settings
+
+The library creates songs manually or through the church's SongSelect connection.
+Opening an arrangement gives it a bookmarkable editor URL. Custom backgrounds
+are stored on that arrangement. The schedule view writes assignments to the
+ChurchTools event and exports its visible positions, songs, images and event
+attachments in a single browser download.
+
+The shared presentation profile uses the Pages D1 binding `PRESENTATION_DB`.
+For local development, initialize it once with
+`npx wrangler d1 migrations apply PRESENTATION_DB --local`.
+For deployment, create the database with `npx wrangler d1 create ct-presentation`,
+replace the local placeholder database ID in `wrangler.jsonc` with the returned
+ID, and run `npx wrangler d1 migrations apply PRESENTATION_DB --remote`.
+Set `PRESENTATION_MAINTAINERS` to a comma-separated list of ChurchTools person IDs
+in the Pages environment and in local `.dev.vars`. Signed-in members can read
+the profile. Concurrent edits are revision checked.
+
+The exporter writes the Delphi text collections observed in the example archive.
+Song filenames resolve under `Songs/`, image filenames under `Backgrounds/`,
+and `imports://` references under `Files/`. Font family and size are embedded
+in the exported songs using SongBeamer's `#Font` and `#FontSize` tags.
+
+Run the browser workflow test with `npx playwright-core install chromium`
+and `npm run test:browser`. It simulates ChurchTools responses and checks the
+downloaded ZIP, including custom image bytes.
+
+The export format was checked with SongBeamer 6.17a x64 under Wine using
+synthetic schedules. Import and re-export preserved an accented caption, the
+selected font and size, and the default background. A second import displayed
+headings, text items, repeated songs, a custom background and an event image
+attachment in the expected order.

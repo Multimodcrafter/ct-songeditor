@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      '/presentation': 'http://127.0.0.1:8788',
       '/auth': {
         target: 'http://127.0.0.1:8788',
       },

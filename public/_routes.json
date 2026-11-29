@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/ct-proxy/*", "/auth/*"],
+  "include": ["/ct-proxy/*", "/auth/*", "/presentation"],
   "exclude": []
 }

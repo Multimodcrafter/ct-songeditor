@@ -4,3 +4,5 @@ CHURCHTOOLS_CLIENT_ID=""
 CHURCHTOOLS_CLIENT_SECRET=""
 # Mindestens 32 zufällige Zeichen; nur auf dem Server verwenden.
 SESSION_SECRET=""
+# Kommagetrennte ChurchTools-Personen-IDs mit Schreibzugriff auf das Gemeindeprofil.
+PRESENTATION_MAINTAINERS=""

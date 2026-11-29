@@ -1,0 +1,1 @@
+CREATE TABLE presentation (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, profile TEXT NOT NULL);

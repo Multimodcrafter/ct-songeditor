@@ -7,7 +7,10 @@ import VerseOrderEditor from './VerseOrderEditor';
 type Props = {
   song: Song;
   arrangement: Arrangement;
-  file: ChurchToolsFile;
+  file?: ChurchToolsFile;
+  profile: import('../lib/presentation').Profile;
+  backgroundUrl: string;
+  backgroundControls: React.ReactNode;
   document: ParsedSongBeamer;
   lyricsText: string;
   verseOrder: string[];
@@ -24,6 +27,9 @@ export default function SongEditor({
   song,
   arrangement,
   file,
+  profile,
+  backgroundUrl,
+  backgroundControls,
   document,
   lyricsText,
   verseOrder,
@@ -43,17 +49,30 @@ export default function SongEditor({
     <main className="editor-pane">
       <header className="editor-header">
         <div>
-          <div className="breadcrumbs">{song.name} <span>›</span> {arrangement.name}</div>
+          <div className="breadcrumbs">
+            {song.name} <span>›</span> {arrangement.name}
+          </div>
           <h1>{document.title || song.name}</h1>
           <div className="file-summary">
-            <span>{file.name}</span>
-            <span>{slides.length} {slides.length === 1 ? 'Folie' : 'Folien'}</span>
-            <span>{document.langCount} {document.langCount === 1 ? 'Sprache' : 'Sprachen'}</span>
+            <span>{file?.name || 'Neue SongBeamer-Datei'}</span>
+            <span>
+              {slides.length} {slides.length === 1 ? 'Folie' : 'Folien'}
+            </span>
+            <span>
+              {document.langCount} {document.langCount === 1 ? 'Sprache' : 'Sprachen'}
+            </span>
           </div>
         </div>
         <div className="editor-actions">
-          <button type="button" className="secondary" onClick={onReload} disabled={saving || !authenticated}>Neu laden</button>
-          <button type="button" className="primary" onClick={onSave} disabled={saving || !dirty || !authenticated}>
+          <button type="button" className="secondary" onClick={onReload} disabled={saving || !authenticated}>
+            Neu laden
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={onSave}
+            disabled={saving || !dirty || !authenticated}
+          >
             {saving ? 'Wird gespeichert …' : dirty ? 'In ChurchTools speichern' : 'Gespeichert'}
           </button>
         </div>
@@ -61,7 +80,9 @@ export default function SongEditor({
 
       {warnings.length > 0 ? (
         <div className="warning-box">
-          {warnings.map((warning) => <div key={warning}>{warning}</div>)}
+          {warnings.map((warning) => (
+            <div key={warning}>{warning}</div>
+          ))}
         </div>
       ) : null}
 
@@ -76,9 +97,9 @@ export default function SongEditor({
               <code>---</code>
             </div>
             <p className="panel-help">
-              Trenne Folien mit <code>---</code> auf einer eigenen Zeile. Beginne einen Vers mit einer Markierung
-              wie <code>Vers 1</code> oder <code>Refrain</code>. Eigene Namen sind mit <code>$$M=Name</code> möglich.
-              Folien ohne Markierung gehören zum vorherigen Vers.
+              Trenne Folien mit <code>---</code> auf einer eigenen Zeile. Beginne einen Vers mit einer
+              Markierung wie <code>Vers 1</code> oder <code>Refrain</code>. Eigene Namen sind mit{' '}
+              <code>$$M=Name</code> möglich. Folien ohne Markierung gehören zum vorherigen Vers.
             </p>
             <textarea
               className="lyrics-editor"
@@ -109,7 +130,14 @@ export default function SongEditor({
             </div>
             {document.langCount > 1 ? <span className="tag">Sprachen im Wechsel</span> : null}
           </div>
-          <SlidePreview slides={slides} order={verseOrder} langCount={document.langCount} />
+          {backgroundControls}
+          <SlidePreview
+            profile={profile}
+            backgroundUrl={backgroundUrl}
+            slides={slides}
+            order={verseOrder}
+            langCount={document.langCount}
+          />
         </section>
       </div>
     </main>

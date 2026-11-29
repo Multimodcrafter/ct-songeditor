@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "ct-songeditor",
+  "d1_databases": [{"binding":"PRESENTATION_DB","database_name":"ct-presentation","database_id":"00000000-0000-4000-8000-000000000001"}],
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-09-13"
 }
