@@ -64,6 +64,32 @@ test('callback exchanges the code server-side and sets a private session usable 
   assert.deepEqual(await status.json(), { authenticated: true, configured: true });
 });
 
+test('OAuth uses the configured HTTPS origin behind an HTTP reverse proxy', async () => {
+  const proxyEnv = { ...env, EDITOR_ORIGIN: origin };
+  const backendRequest = (path, options) => new Request(`http://127.0.0.1:8788${path}`, options);
+  const login = await auth({
+    env: proxyEnv,
+    request: backendRequest('/auth/login', { method: 'POST', headers: { Origin: origin } }),
+  });
+  assert.equal(login.status, 200);
+  assert.match(login.headers.get('Set-Cookie'), /; Secure/);
+  const authorization = new URL((await login.json()).url);
+  assert.equal(authorization.searchParams.get('redirect_uri'), `${origin}/auth/callback`);
+  const exchange = mock.method(globalThis, 'fetch', async (_, { body }) => {
+    assert.equal(body.get('redirect_uri'), `${origin}/auth/callback`);
+    return Response.json({ access_token: 'private-access-token' });
+  });
+  const callback = await auth({
+    env: proxyEnv,
+    request: backendRequest(`/auth/callback?code=x&state=${authorization.searchParams.get('state')}`, {
+      headers: { Cookie: cookiePair(login, LOGIN_COOKIE) },
+    }),
+  });
+  assert.equal(exchange.mock.callCount(), 1);
+  assert.equal(callback.headers.get('Location'), '/');
+  assert.match(callback.headers.getSetCookie().find((value) => value.startsWith(`${SESSION_COOKIE}=`)), /; Secure/);
+});
+
 test('callback rejects token endpoint redirects without forwarding credentials', async () => {
   const { loginCookie, url } = await start();
   const logs = mock.method(console, 'error', () => {});
@@ -266,6 +292,35 @@ test('legacy downloads establish a server-side cookie session after the Login to
   assert.equal(await response.text(), '#Title=Test\n---\nLyrics');
   assert.equal(response.headers.get('Set-Cookie'), null);
   assert.equal(calls.mock.callCount(), 5);
+});
+
+test('legacy downloads retry when redirects return HTML and reject persistent HTML', async () => {
+  const Cookie = await loggedInCookie();
+  const query = '?q=public/filedownload&id=7&filename=hash';
+  for (const successfulRetry of [true, false]) {
+    const html = () => new Response('<body><div id="frontend-bootstrap-error"></div></body>', {
+      headers: { 'Content-Type': 'text/html; charset=UTF-8' },
+    });
+    const calls = mock.method(globalThis, 'fetch', async (target, { headers }) => {
+      const url = new URL(target);
+      if (url.pathname === '/api/whoami') return Response.json({ data: { id: 42 } });
+      if (url.pathname === '/api/persons/42/logintoken') return Response.json({ data: 'private-login-token' });
+      headers = new Headers(headers);
+      if (url.pathname === '/frontend') return html();
+      assert.equal(headers.get('Cookie'), null);
+      if (headers.get('Authorization') === 'Bearer private-access-token') {
+        return new Response(null, { status: 302, headers: { Location: '/frontend', 'Set-Cookie': 'ct_session=old' } });
+      }
+      assert.equal(headers.get('Authorization'), 'Login private-login-token');
+      return successfulRetry ? new Response('#Title=Test') : html();
+    });
+    const response = await proxy({ env, params: { path: [] }, request: request(`/ct-proxy/${query}`, { headers: { Cookie } }) });
+    assert.equal(calls.mock.callCount(), 5);
+    assert.equal(response.status, successfulRetry ? 200 : 502);
+    if (successfulRetry) assert.equal(await response.text(), '#Title=Test');
+    else assert.match((await response.json()).error, /Webseite statt der Datei/);
+    calls.mock.restore();
+  }
 });
 
 test('legacy download credential failures and redirects fail closed', async () => {

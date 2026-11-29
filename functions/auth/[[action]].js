@@ -1,5 +1,5 @@
 import {
-  CHURCHTOOLS_ORIGIN, SESSION_COOKIE, LOGIN_COOKIE, json, sameOrigin,
+  CHURCHTOOLS_ORIGIN, SESSION_COOKIE, LOGIN_COOKIE, json, sameOrigin, editorOrigin,
   configured, randomValue, challenge, seal, readCookie, cookie, session,
 } from '../../server/session.js';
 
@@ -13,18 +13,18 @@ export async function onRequest({ request, env }) {
   if (action === 'callback' && request.method === 'GET') return callback(request, env);
   if (!['login', 'logout'].includes(action)) return json({ error: 'Nicht gefunden.' }, 404);
   if (request.method !== 'POST') return json({ error: 'Methode nicht erlaubt.' }, 405, { Allow: 'POST' });
-  if (!sameOrigin(request)) return json({ error: 'Anfrage von einer fremden Webseite abgelehnt.' }, 403);
+  if (!sameOrigin(request, env)) return json({ error: 'Anfrage von einer fremden Webseite abgelehnt.' }, 403);
   if (action === 'logout') {
     const response = json({ authenticated: false });
-    response.headers.append('Set-Cookie', cookie(request, SESSION_COOKIE, '', 0));
-    response.headers.append('Set-Cookie', cookie(request, LOGIN_COOKIE, '', 0));
+    response.headers.append('Set-Cookie', cookie(request, SESSION_COOKIE, '', 0, env));
+    response.headers.append('Set-Cookie', cookie(request, LOGIN_COOKIE, '', 0, env));
     return response;
   }
   if (!configured(env)) return json({ error: 'Die ChurchTools-Anmeldung ist noch nicht eingerichtet. Bitte wende dich an die Administration.' }, 503);
 
   const state = randomValue();
   const verifier = randomValue();
-  const redirectUri = new URL('/auth/callback', url.origin).href;
+  const redirectUri = new URL('/auth/callback', editorOrigin(request, env)).href;
   const authorization = new URL('/oauth/authorize', CHURCHTOOLS_ORIGIN);
   authorization.search = new URLSearchParams({
     response_type: 'code', client_id: env.CHURCHTOOLS_CLIENT_ID.trim(),
@@ -32,7 +32,7 @@ export async function onRequest({ request, env }) {
     code_challenge: await challenge(verifier), code_challenge_method: 'S256',
   }).toString();
   const pending = await seal({ purpose: 'login', state, verifier, redirectUri, expiresAt: Date.now() + 600_000 }, env);
-  return json({ url: authorization.href }, 200, { 'Set-Cookie': cookie(request, LOGIN_COOKIE, pending, 600) });
+  return json({ url: authorization.href }, 200, { 'Set-Cookie': cookie(request, LOGIN_COOKIE, pending, 600, env) });
 }
 
 async function callback(request, env) {
@@ -42,7 +42,7 @@ async function callback(request, env) {
   let upstream;
   const headers = new Headers({
     'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-    'Set-Cookie': cookie(request, LOGIN_COOKIE, '', 0),
+    'Set-Cookie': cookie(request, LOGIN_COOKIE, '', 0, env),
   });
   function finish(error, details = {}) {
     if (error) {
@@ -68,11 +68,11 @@ async function callback(request, env) {
   secrets.push(pending?.state, pending?.verifier);
   if (pending?.purpose !== 'login' || url.searchParams.getAll('state').length !== 1
     || pending.state !== url.searchParams.get('state')
-    || pending.redirectUri !== new URL('/auth/callback', url.origin).href) return finish('invalid_state', {
+    || pending.redirectUri !== new URL('/auth/callback', editorOrigin(request, env)).href) return finish('invalid_state', {
     validLoginCookie: pending?.purpose === 'login',
     stateCount: url.searchParams.getAll('state').length,
     stateMatches: pending?.state === url.searchParams.get('state'),
-    redirectUriMatches: pending?.redirectUri === new URL('/auth/callback', url.origin).href,
+    redirectUriMatches: pending?.redirectUri === new URL('/auth/callback', editorOrigin(request, env)).href,
   });
   if (url.searchParams.has('error')) return finish('denied', {
     providerError: url.searchParams.get('error'),
@@ -105,7 +105,7 @@ async function callback(request, env) {
       return finish('invalid_token');
     }
     const value = await seal({ purpose: 'session', accessToken: token.access_token, expiresAt: Date.now() + lifetime * 1000 }, env);
-    headers.append('Set-Cookie', cookie(request, SESSION_COOKIE, value, Math.floor(lifetime)));
+    headers.append('Set-Cookie', cookie(request, SESSION_COOKIE, value, Math.floor(lifetime), env));
     return finish();
   } catch (error) {
     return finish('exchange_failed', { exception: { name: error?.name, message: error?.message } });

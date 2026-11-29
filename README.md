@@ -147,6 +147,43 @@ That command builds the frontend and starts `wrangler pages dev` using `wrangler
 Open `http://localhost:8788` and use its registered callback URL. Do not run it
 alongside `npm run dev`, which already uses port 8788.
 
+For local HTTPS through Caddy, use `just pages` and `just brave` with this
+Caddyfile:
+
+```caddyfile
+ct-songeditor.pages.dev {
+    tls internal
+    reverse_proxy 127.0.0.1:8788 {
+        header_up Host {upstream_hostport}
+    }
+}
+```
+
+The upstream `Host` override prevents Wrangler from rewriting the browser's
+HTTPS `Origin` to HTTP. Register `https://ct-songeditor.pages.dev/auth/callback`
+in ChurchTools. The recipe sets `EDITOR_ORIGIN` to the browser-facing origin
+and defaults `NODE_EXTRA_CA_CERTS` to `/etc/ssl/certs/ca-certificates.crt`.
+
+If a local Pages Function makes HTTPS requests through Caddy with `tls internal`,
+pass Caddy's root CA certificate (usually `pki/authorities/local/root.crt` under
+Caddy's data directory) to Wrangler when you start it:
+
+```bash
+NODE_EXTRA_CA_CERTS=/absolute/path/to/root.crt npm run pages:dev
+```
+
+The same environment variable works with `npm run dev` or `just pages`.
+If Brave is the client connecting to Caddy over HTTPS, Brave also needs to
+trust the Caddy root CA.
+
+If sign-in fails with a workerd issuer error but curl can reach
+`https://nl.church.tools/oauth/access_token`, give Wrangler the PEM bundle
+shown as `CAfile` in curl's verbose output from the same dev shell:
+
+```bash
+NODE_EXTRA_CA_CERTS=/path/to/curl-ca-bundle.pem just pages
+```
+
 Run the regression tests with `npm test`. `npm run preview` previews static build
 assets only; use one of the commands above for authentication and API requests.
 

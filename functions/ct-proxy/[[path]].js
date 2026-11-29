@@ -11,7 +11,7 @@ export async function onRequest(context) {
     });
   }
 
-  if (!['GET', 'HEAD'].includes(request.method) && !sameOrigin(request)) {
+  if (!['GET', 'HEAD'].includes(request.method) && !sameOrigin(request, env)) {
     return json({ error: 'Anfrage von einer fremden Webseite abgelehnt.' }, 403);
   }
   const current = await session(request, env);
@@ -40,10 +40,11 @@ export async function onRequest(context) {
   }
 
   try {
-    let upstream = await fetch(targetUrl, init);
-    if ([401, 403].includes(upstream.status) && ['GET', 'HEAD'].includes(request.method)
+    let upstream = await fetchFollowingRedirects(targetUrl, init);
+    if (([401, 403].includes(upstream.status) || (upstream.ok && isHtml(upstream))) && ['GET', 'HEAD'].includes(request.method)
       && targetUrl.pathname === '/' && targetUrl.searchParams.get('q') === 'public/filedownload') {
       // The legacy download route may not recognize OAuth Bearer authentication.
+      await upstream.body?.cancel();
       const apiInit = { headers: { Authorization: `Bearer ${current.accessToken}`, Accept: 'application/json' }, redirect: 'manual' };
       const identity = await fetch(`${CHURCHTOOLS_ORIGIN}/api/whoami?only_allow_authenticated=true`, apiInit);
       if (!identity.ok) return json({ error: 'ChurchTools konnte die Anmeldung für den Download nicht bestätigen.' }, identity.status === 401 ? 401 : 502);
@@ -54,36 +55,12 @@ export async function onRequest(context) {
       const loginToken = (await credential.json()).data;
       if (typeof loginToken !== 'string' || !loginToken || /\s/.test(loginToken)) throw new Error('Invalid ChurchTools login token');
       headers.set('Authorization', `Login ${loginToken}`);
-      await upstream.body?.cancel();
-      upstream = await fetch(targetUrl, init);
-    }
-    let currentUrl = targetUrl;
-    const redirectCookies = new Map();
-    for (let redirects = 0; upstream.status >= 300 && upstream.status < 400 && upstream.headers.has('Location'); redirects++) {
-      const next = new URL(upstream.headers.get('Location'), currentUrl);
-      if (next.origin !== CHURCHTOOLS_ORIGIN || redirects >= 4 || !['GET', 'HEAD'].includes(request.method)) {
-        console.error('ChurchTools proxy redirect rejected', {
-          reason: next.origin !== CHURCHTOOLS_ORIGIN ? 'foreign_origin' : redirects >= 4 ? 'redirect_limit' : 'unsafe_method',
-          status: upstream.status,
-          method: request.method,
-          fromOrigin: currentUrl.origin,
-          toOrigin: next.origin,
-          redirectsFollowed: redirects,
-          sameUrl: next.href === currentUrl.href,
-          setsCookie: upstream.headers.has('Set-Cookie'),
-        });
-        return json({ error: 'Unsichere Weiterleitung von ChurchTools abgelehnt.' }, 502);
+      headers.delete('Cookie');
+      upstream = await fetchFollowingRedirects(targetUrl, init);
+      if (upstream.ok && isHtml(upstream)) {
+        await upstream.body?.cancel();
+        return json({ error: 'ChurchTools hat eine Webseite statt der Datei zurückgegeben.' }, 502);
       }
-      // Keep the ChurchTools session only within this fixed-origin redirect chain.
-      for (const value of upstream.headers.getSetCookie()) {
-        const pair = value.split(';', 1)[0];
-        const separator = pair.indexOf('=');
-        if (separator > 0) redirectCookies.set(pair.slice(0, separator).trim(), pair);
-      }
-      if (redirectCookies.size) headers.set('Cookie', [...redirectCookies.values()].join('; '));
-      await upstream.body?.cancel();
-      currentUrl = next;
-      upstream = await fetch(currentUrl, init);
     }
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('Set-Cookie');
@@ -98,6 +75,46 @@ export async function onRequest(context) {
   } catch {
     return json({ error: 'ChurchTools ist derzeit nicht erreichbar. Bitte versuche es erneut.' }, 502);
   }
+}
+
+function isHtml(response) {
+  const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+  return type === 'text/html' || type === 'application/xhtml+xml';
+}
+
+async function fetchFollowingRedirects(targetUrl, init) {
+  const { headers, method } = init;
+  let upstream = await fetch(targetUrl, init);
+  let currentUrl = targetUrl;
+  const redirectCookies = new Map();
+  for (let redirects = 0; upstream.status >= 300 && upstream.status < 400 && upstream.headers.has('Location'); redirects++) {
+    const next = new URL(upstream.headers.get('Location'), currentUrl);
+    if (next.origin !== CHURCHTOOLS_ORIGIN || redirects >= 4 || !['GET', 'HEAD'].includes(method)) {
+      console.error('ChurchTools proxy redirect rejected', {
+        reason: next.origin !== CHURCHTOOLS_ORIGIN ? 'foreign_origin' : redirects >= 4 ? 'redirect_limit' : 'unsafe_method',
+        status: upstream.status,
+        method,
+        fromOrigin: currentUrl.origin,
+        toOrigin: next.origin,
+        redirectsFollowed: redirects,
+        sameUrl: next.href === currentUrl.href,
+        setsCookie: upstream.headers.has('Set-Cookie'),
+      });
+      await upstream.body?.cancel();
+      return json({ error: 'Unsichere Weiterleitung von ChurchTools abgelehnt.' }, 502);
+    }
+    // Keep the ChurchTools session only within this fixed-origin redirect chain.
+    for (const value of upstream.headers.getSetCookie()) {
+      const pair = value.split(';', 1)[0];
+      const separator = pair.indexOf('=');
+      if (separator > 0) redirectCookies.set(pair.slice(0, separator).trim(), pair);
+    }
+    if (redirectCookies.size) headers.set('Cookie', [...redirectCookies.values()].join('; '));
+    await upstream.body?.cancel();
+    currentUrl = next;
+    upstream = await fetch(currentUrl, init);
+  }
+  return upstream;
 }
 
 function copyHeader(source, target, name) {

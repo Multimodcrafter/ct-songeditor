@@ -6,8 +6,12 @@ export function json(data, status = 200, headers = {}) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 }
 
-export function sameOrigin(request) {
-  return request.headers.get('Origin') === new URL(request.url).origin;
+export function editorOrigin(request, env) {
+  return env.EDITOR_ORIGIN || new URL(request.url).origin;
+}
+
+export function sameOrigin(request, env) {
+  return request.headers.get('Origin') === editorOrigin(request, env);
 }
 
 function encode(bytes) {
@@ -58,9 +62,9 @@ export async function readCookie(request, name, env) {
   }
 }
 
-export function cookie(request, name, value, maxAge) {
+export function cookie(request, name, value, maxAge, env) {
   if (value.length > 3800) throw new Error('Die Anmeldedaten sind zu groß.');
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  const secure = new URL(editorOrigin(request, env)).protocol === 'https:' ? '; Secure' : '';
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 

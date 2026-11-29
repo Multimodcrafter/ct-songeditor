@@ -134,8 +134,15 @@ export class ChurchToolsApi {
     // Legacy downloads can reject authentication while the API session is still valid.
     if (response.status === 401) await this.request('/whoami?only_allow_authenticated=true');
     if (!response.ok) {
-      const detail = response.headers.get('Content-Type')?.includes('text/plain') ? (await response.text()).trim() : '';
+      const type = response.headers.get('Content-Type') ?? '';
+      const detail = type.includes('application/json')
+        ? (await response.json().catch(() => null))?.error
+        : type.includes('text/plain') ? (await response.text()).trim() : '';
       throw new Error(`Die Datei „${file.name}“ konnte nicht heruntergeladen werden (Status ${response.status}).${detail ? ` ChurchTools: ${detail}` : ''}`);
+    }
+    const type = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+    if (type === 'text/html' || type === 'application/xhtml+xml') {
+      throw new Error(`ChurchTools hat statt der Datei „${file.name}“ eine Webseite zurückgegeben.`);
     }
     return response.arrayBuffer();
   }
