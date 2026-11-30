@@ -1,0 +1,36 @@
+- Song management
+    - song creation
+        - finding songs on ccli and creating a new song based on the found metadata
+        - creating a song manually if no result is found on ccli or all results returned are not the song that the user wanted
+    - arrangement creation
+        - importing lyrics from ccli if ccli number is set is done automatically upon the creation of the standard arrangement
+        - importing slides from other arrangement if available is presented as an option when creating a new arrangement
+        - arrangements are named by the person creating them as a default name. Renaming an arrangement is always possible.
+    - arrangement deletion
+    - arrangements without proper slides are visually marked as broken
+    - songs without at least one non-broken arrangement are visually marked as broken
+    - broken songs/arrangements are always sorted last
+    - selection of a song/arrangement should happen on a dedicated page and not be possible on the editor page, in order to take up less space when not needed, while having more space to be properly displayed when the user actively wants to select/manage songs/arrangements
+
+- song beamer schedule format analysis
+    - reverse engineer any required knowledge about the songbeamer schedule zip from the example file in this repo (`example_schedule.zip`)
+    - use online sources as coroborating evidence if necessary
+    - the schedule zip contains font and background settings
+
+- schedule management
+    - user can select an upcomming event that contains a schedule. Only the name of the event and the date are shown in the selection list
+    - selecting the event opens the schedule
+    - The schedule is displayed and the user can assign songs to entries of the schedule
+    - The schedule can be exported as songbeamer schedule
+        - all required sng files are downloaded automatically
+        - all files that were added to the event as attachments are downloaded automatically
+        - a songbeamer .col file is created
+        - a zip file with the sng files, attachments and the col file is created
+        - this zip file is finally given as an actual download that the browser will save to the users default download directory
+
+- song editor
+    - The slide preview should mimic how a presentation with songbeamer would look like as accurately as possible
+    - one should be able to choose a background image for a song. Some example images should be selectable right from the editor, whith the option to choose an arbitrary image file from the users computer.
+    - The chosen background image choice should be saved to the sng file. If it's an example image, a path should be made up that makes sense when the schedule is exported. It it's a user chosen image, the image file should be stored alongside the sng file in CT and the path should be something that helps the schedule exporter download the required image file. The schedule exporter must make sure that in any case, importing the zip in songbeamer will cause any used image to be properly imported and the paths in the sng files must properly resolve. If possible, the schedule manager should not have to rewrite paths in the sng files on export.
+
+- There should be a global font and background settings page that allows one to control what settings are written to the exported songbeamer zip. These settings should influence the slide preview accordingly.
